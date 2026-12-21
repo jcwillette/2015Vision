@@ -1,11 +1,14 @@
 import { esc, hhmm, relTime, num, pct, store, dayName, shortDate, sameDay } from './util.js';
 import { listEvents, chooseEvent, loadEvent, hasCred, eventKey } from './api.js';
-import { demoEvent } from './demo.js';
+import { demoEvent, DEMO_STAGES } from './demo.js';
+import { watchList, assignPicks, comingUp } from './scout.js';
+import { runSelection } from './select.js';
 import { BUILT_IN_FIRST_USERNAME, BUILT_IN_FIRST_KEY } from './config.js';
 
 // ---------------------------------------------------------------- state
 const params = new URLSearchParams(location.search);
-const defaults = { team: 5687, season: new Date().getFullYear(), eventCode: '', eventName: '', user: '', token: '', refresh: 60, demo: false };
+// demo is '' for a real event, or the stage of a fake one: 'quals', 'selection' or 'playoffs'.
+const defaults = { team: 5687, season: new Date().getFullYear(), eventCode: '', eventName: '', refresh: 60, demo: '' };
 const S = {
   settings: { ...defaults, ...store.get('settings', {}) },
   events: store.get('events', []),
@@ -17,19 +20,22 @@ const S = {
   sort: { key: 'rank', dir: 1 },
   oursOnly: false,
   notes: {},
+  scout: { index: null, role: 'both' },   // index null follows the live match
+  sel: { on: false, picks: [], sort: 'rank' },
 };
-if (params.has('demo')) S.settings.demo = true;
+delete S.settings.user; delete S.settings.token;   // sign-in details are no longer kept on the device
+if (S.settings.demo === true) S.settings.demo = 'quals';
+if (params.has('demo')) S.settings.demo = DEMO_STAGES[params.get('demo')] ? params.get('demo') : 'quals';
+if (!['now', 'scout', 'schedule', 'rankings', 'playoffs'].includes(S.tab)) S.tab = 'now';
 const notesKey = () => `notes:${S.settings.season}`;
 S.notes = store.get(notesKey(), {});
 
 const $ = (sel) => document.querySelector(sel);
-// Details typed on this device win; otherwise the ones built into the published page are used.
-const builtIn = Boolean(BUILT_IN_FIRST_USERNAME && BUILT_IN_FIRST_KEY);
-const cred = () => (S.settings.user && S.settings.token
-  ? { user: S.settings.user, token: S.settings.token }
-  : { user: BUILT_IN_FIRST_USERNAME, token: BUILT_IN_FIRST_KEY });
+// FIRST sign-in details are built into the published page from repository secrets.
+const cred = () => ({ user: BUILT_IN_FIRST_USERNAME, token: BUILT_IN_FIRST_KEY });
 const our = () => Number(S.settings.team);
 const cacheKey = () => `event:${S.settings.season}:${S.settings.eventCode}`;
+const selKey = () => `selection:${S.data?.key ?? ''}`;
 
 // ---------------------------------------------------------------- derived values
 const has = (m, n) => m.red.some((t) => t.n === n) || m.blue.some((t) => t.n === n);
@@ -68,11 +74,15 @@ function eta(m, dv, now = Date.now()) {
 // ---------------------------------------------------------------- small pieces of markup
 const teamBtn = (t, extra = '') => `<button class="team ${t.n === our() ? 'us' : ''} ${extra}" data-team="${t.n}">${t.n}${t.sur ? '<span class="sur" title="Surrogate">*</span>' : ''}</button>`;
 
+// Ranking points each alliance earned in a played qualification match.
+const rpPair = (m) => (m.rp ? `<span class="sc red">${m.rp.red}</span>–<span class="sc blue">${m.rp.blue}</span>` : '');
+const rpMax = (list) => list.find((m) => m.rp?.max)?.rp.max ?? null;
+
 function winBar(m) {
   const p = m.pred;
   if (!p || p.pRed == null) return '<div class="muted small">No prediction: a rating is missing for at least one team.</div>';
   const r = Math.round(p.pRed * 100);
-  const src = { match13: 'match13 prediction', Statbotics: 'Statbotics prediction', estimate: 'Estimate from summed ratings', demo: 'Demo data' }[p.src] || p.src;
+  const src = { match13: 'match13 prediction', Statbotics: 'Statbotics prediction', estimate: 'Estimate from summed ratings', demo: 'Fake data' }[p.src] || p.src;
   return `<div class="winbar" role="img" aria-label="Red ${r} percent, blue ${100 - r} percent">
       <div class="wr" style="width:${Math.max(r, 8)}%">${r}%</div><div class="wb" style="width:${Math.max(100 - r, 8)}%">${100 - r}%</div>
     </div>
@@ -87,13 +97,14 @@ function allianceTable(m, color, detail) {
     return v.some((x) => x == null) ? null : v.reduce((a, b) => a + b, 0);
   };
   const score = color === 'red' ? m.rs : m.bs;
+  const rp = m.rp ? `<span class="rp"><b>${m.rp[color]}</b> of ${m.rp.max} RP${detail && m.rp[`${color}Bonus`].length ? ` · ${m.rp[`${color}Bonus`].map(esc).join(', ')}` : ''}</span>` : '';
   const cols = detail
     ? [['Rank', (t) => t.rank ?? '–'], ['Record', (t) => (t.played ? `${t.w}-${t.l}-${t.t}` : '–')],
       ['EPA', (t) => num(t.epa), 'epa'], ['Auto', (t) => num(t.epaAuto), 'epaAuto'], ['Teleop', (t) => num(t.epaTele), 'epaTele'],
       ['Endgame', (t) => num(t.epaEnd), 'epaEnd'], ['xP', (t) => num(t.xp), 'xp']]
     : [['Rank', (t) => t.rank ?? '–'], ['EPA', (t) => num(t.epa), 'epa'], ['xP', (t) => num(t.xp), 'xp']];
   return `<div class="ally ${color}">
-    <div class="ally-head"><span class="label">${color} alliance${ours ? ' · ours' : ''}</span>${score != null ? `<span class="score">${score}</span>` : ''}</div>
+    <div class="ally-head"><span class="label">${color} alliance${ours ? ' · ours' : ''}</span>${score != null ? `<span class="tally">${rp}<span class="score">${score}</span></span>` : ''}</div>
     <table class="grid"><thead><tr><th class="l">Team</th>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr></thead>
     <tbody>${side.map((s) => {
     const t = T(s.n);
@@ -114,7 +125,7 @@ function resultFor(m, n) {
 function teamMatchRows(list, n, dv) {
   if (!list.length) return '<p class="muted">No matches are posted for this team yet.</p>';
   let lastDay = null;
-  return `<table class="grid rows tight"><thead><tr><th class="l">Match</th><th class="l">Time</th><th class="l">With</th><th class="l">Against</th><th>Result or win chance</th></tr></thead><tbody>
+  return `<table class="grid rows tight"><thead><tr><th class="l">Match</th><th class="l">Time</th><th class="l">With</th><th class="l">Against</th><th>Result or win chance</th>${rpMax(list) ? '<th>RP</th>' : ''}</tr></thead><tbody>
   ${list.map((m) => {
     const side = sideOf(m, n);
     const partners = m[side].filter((t) => t.n !== n);
@@ -130,7 +141,8 @@ function teamMatchRows(list, n, dv) {
       <td class="l">${day}${hhmm(t)}</td>
       <td class="l">${partners.map((x) => teamBtn(x)).join('')}</td>
       <td class="l">${opp.map((x) => teamBtn(x)).join('')}</td>
-      <td>${res ? `<b class="res ${res}">${res}</b> ${side === 'red' ? `${m.rs}–${m.bs}` : `${m.bs}–${m.rs}`}` : `${isNext ? '<span class="tag">next</span> ' : ''}${p == null ? '' : pct(p)}`}</td></tr>`;
+      <td>${res ? `<b class="res ${res}">${res}</b> ${side === 'red' ? `${m.rs}–${m.bs}` : `${m.bs}–${m.rs}`}` : `${isNext ? '<span class="tag">next</span> ' : ''}${p == null ? '' : pct(p)}`}</td>
+      ${rpMax(list) ? `<td>${m.rp ? `<b>${m.rp[side]}</b><span class="of tightof">/${m.rp.max}</span>` : ''}</td>` : ''}</tr>`;
   }).join('')}</tbody></table>`;
 }
 
@@ -180,7 +192,7 @@ function viewNow(dv) {
     <div class="facts">
       <div><span class="lab">Pace</span><b>${pace}</b></div>
       <div><span class="lab">Quals played</span><b>${qPlayed} of ${dv.quals.length || '–'}</b></div>
-      <div data-match="${dv.last?.id ?? ''}"><span class="lab">Last result</span>${dv.last ? `<b>${dv.last.id}</b> <span class="sc red">${dv.last.rs}</span>–<span class="sc blue">${dv.last.bs}</span>` : '<b>–</b>'}</div>
+      <div data-match="${dv.last?.id ?? ''}"><span class="lab">Last result</span>${dv.last ? `<b>${dv.last.id}</b> <span class="sc red">${dv.last.rs}</span>–<span class="sc blue">${dv.last.bs}</span>${dv.last.rp ? `<div class="of">RP ${rpPair(dv.last)} of ${dv.last.rp.max}</div>` : ''}` : '<b>–</b>'}</div>
       <div data-match="${dv.next?.id ?? ''}"><span class="lab">Up next</span>${dv.next ? `<b>${dv.next.id}</b> ${hhmm(eta(dv.next, dv, now))}` : '<b>–</b>'}</div>
     </div>
   </section>`;
@@ -224,14 +236,15 @@ function viewSchedule(dv) {
       <td class="l redcell">${m.red.map((x) => teamBtn(x)).join('')}</td>
       <td class="l bluecell">${m.blue.map((x) => teamBtn(x)).join('')}</td>
       <td>${played(m) ? `<span class="sc red ${win === 'red' ? 'won' : ''}">${m.rs}</span>–<span class="sc blue ${win === 'blue' ? 'won' : ''}">${m.bs}</span>` : (dv.next === m ? '<span class="tag">next</span>' : '')}</td>
-      <td>${played(m) || p == null ? '' : `<span class="${p >= 0.5 ? 'pr' : 'pb'}">${p >= 0.5 ? 'Red' : 'Blue'} ${pct(Math.max(p, 1 - p))}</span>`}</td>
+      <td>${played(m) ? rpPair(m) : (p == null ? '' : `<span class="${p >= 0.5 ? 'pr' : 'pb'}">${p >= 0.5 ? 'Red' : 'Blue'} ${pct(Math.max(p, 1 - p))}</span>`)}</td>
     </tr>`;
   }).join('');
+  const max = rpMax(S.data.matches);
   return `<section class="card">
     <div class="bar"><div class="kicker">Event schedule</div>
       <div class="seg"><button data-act="ours-off" class="${S.oursOnly ? '' : 'on'}">All matches</button><button data-act="ours-on" class="${S.oursOnly ? 'on' : ''}">${our()} only</button></div></div>
-    <table class="grid rows sticky"><thead><tr><th class="l">Match</th><th class="l">Time</th><th class="l">Red</th><th class="l">Blue</th><th>Score</th><th>Favoured</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="muted small">Times of unplayed matches are shifted by how far the field is running off schedule. * marks a surrogate.</p>
+    <table class="grid rows sticky"><thead><tr><th class="l">Match</th><th class="l">Time</th><th class="l">Red</th><th class="l">Blue</th><th>Score</th><th>${max ? `RP of ${max}, or favored` : 'Favored'}</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="muted small">${max ? `Played matches show the ranking points each alliance earned, out of ${max} possible. ` : ''}Times of unplayed matches are shifted by how far the field is running off schedule. * marks a surrogate.</p>
   </section>`;
 }
 
@@ -264,26 +277,153 @@ function viewRankings(dv) {
   </section>`;
 }
 
-function viewPlayoffs(dv) {
-  const po = S.data.matches.filter((m) => m.level === 'po');
-  const al = S.data.alliances;
+// The ranking order alliance selection works from: official rank, then projected rank, then EPA.
+function rankOrder(dv) {
+  const key = (t) => [t.rank ?? 1e6, t.projRank ?? 1e6, -(t.epa ?? 0), t.n];
+  return [...dv.teams].sort((a, b) => { const x = key(a); const y = key(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3]; });
+}
+
+const PO_SORTS = [['rank', 'Current rank', 1], ['projRank', 'Projected rank', 1], ['epa', 'EPA', -1], ['xp', 'xP', -1]];
+
+function allianceTable8(list, { turn = null } = {}) {
   const sum = (a, key) => {
+    if (a.teams.length < 2) return null;
     const v = a.teams.slice(0, 3).map((n) => T(n)[key]);
     return v.some((x) => x == null) ? null : v.reduce((x, y) => x + y, 0);
   };
-  const alliances = al.length ? `<table class="grid rows"><thead><tr><th>Alliance</th><th class="l">Captain</th><th class="l">Pick 1</th><th class="l">Pick 2</th><th class="l">4th or backup</th><th>EPA (top 3)</th><th>xP (top 3)</th></tr></thead><tbody>
-    ${al.map((a) => `<tr class="${a.teams.includes(our()) ? 'usrow' : ''}"><td>${a.n}</td>${[0, 1, 2, 3].map((i) => `<td class="l">${a.teams[i] ? teamBtn({ n: a.teams[i] }) : ''}</td>`).join('')}<td>${num(sum(a, 'epa'))}</td><td>${num(sum(a, 'xp'))}</td></tr>`).join('')}
-    </tbody></table>` : '<p class="muted">Alliances are not posted yet. Until they are, sort the Rankings tab by EPA or xP to see the strongest available teams.</p>';
+  const fourth = list.some((a) => a.teams.length > 3);
+  const cell = (a, i) => {
+    if (a.teams[i]) return teamBtn({ n: a.teams[i] });
+    if (i === 0 && a.provisional) return `<span class="team ghost">${a.provisional}</span>`;
+    const here = turn && turn.alliance === a.n && ((turn.round === 1 && i === 1) || (turn.round === 2 && i === 2));
+    return here ? '<span class="team slot">pick</span>' : '';
+  };
+  return `<table class="grid alliances"><thead><tr><th class="l">Alliance</th><th class="l">Captain</th><th class="l">Pick 1</th><th class="l">Pick 2</th>${fourth ? '<th class="l">4th or backup</th>' : ''}<th>EPA</th><th>xP</th></tr></thead><tbody>
+    ${list.map((a) => `<tr class="${a.teams.includes(our()) ? 'usrow' : ''} ${turn && turn.alliance === a.n ? 'nextrow' : ''}"><td class="l"><b>${a.n}</b></td>${(fourth ? [0, 1, 2, 3] : [0, 1, 2]).map((i) => `<td class="l">${cell(a, i)}</td>`).join('')}<td>${a.teams.length < 2 ? '' : num(sum(a, 'epa'))}</td><td>${a.teams.length < 2 ? '' : num(sum(a, 'xp'))}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+
+// Teams still to be picked, sortable four ways. In Selection Mode a tap picks the team.
+function poolTable(teams, picking) {
+  const [key, , dir] = PO_SORTS.find((x) => x[0] === S.sel.sort) || PO_SORTS[0];
+  const sorted = [...teams].sort((a, b) => {
+    const av = a[key]; const bv = b[key];
+    if (av == null && bv == null) return a.n - b.n;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return (av - bv) * dir || a.n - b.n;
+  });
+  return `<div class="bar"><div class="kicker">${picking ? `Available teams · ${teams.length}` : S.sel.on ? `Not picked · ${teams.length} teams` : `Rankings · ${teams.length} teams`}</div>
+      <div class="seg">${PO_SORTS.map(([k, label]) => `<button data-posort="${k}" class="${S.sel.sort === k ? 'on' : ''}">${label}</button>`).join('')}</div></div>
+    <table class="grid rows sticky"><thead><tr><th>#</th><th class="l">Team</th><th>RS</th><th>Record</th><th>EPA</th><th>xP</th><th>Proj. rank</th></tr></thead><tbody>
+    ${sorted.map((t) => `<tr ${picking ? `data-pick="${t.n}"` : `data-team="${t.n}"`} class="${t.n === our() ? 'usrow' : ''}"><td>${t.rank ?? '–'}</td><td class="l"><b>${t.n}</b> <span class="name">${esc(t.name)}</span></td>
+      <td>${num(t.rs, 2)}</td><td>${t.played ? `${t.w}-${t.l}-${t.t}` : '–'}</td><td>${num(t.epa)}</td><td>${num(t.xp)}</td><td>${num(t.projRank)}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+
+function viewPlayoffs(dv) {
+  const po = S.data.matches.filter((m) => m.level === 'po');
+  const al = S.data.alliances;
+  const modeBtn = `<button class="btn ${S.sel.on ? 'primary' : ''}" data-act="sel-toggle">${S.sel.on ? 'Leave Selection Mode' : 'Selection Mode'}</button>`;
+
+  if (S.sel.on) {
+    const sel = runSelection(rankOrder(dv).map((t) => t.n), S.sel.picks);
+    const status = sel.done ? 'Selection complete.'
+      : `Alliance ${sel.turn.alliance} is picking (captain ${sel.turn.captain}, round ${sel.turn.round}). Tap a team below to pick it.`;
+    return `<section class="card">
+        <div class="bar"><div class="kicker">Selection Mode · simulated alliances</div>
+          <div class="right"><button class="btn" data-act="sel-undo" ${sel.picks.length ? '' : 'disabled'}>Undo</button><button class="btn" data-act="sel-reset" ${sel.picks.length ? '' : 'disabled'}>Start over</button>${modeBtn}</div></div>
+        <p class="status">${status}</p>
+        ${allianceTable8(sel.alliances, { turn: sel.turn })}
+        <p class="muted small">Captains are the top-ranked teams still available, so picking a captain moves the teams below up. Round 1 runs from alliance 1 to 8 and round 2 from 8 to 1. A faded number is who would be captain as things stand. This is a what-if and changes nothing official.</p>
+      </section>
+      <section class="card">${poolTable(sel.avail.map(T), !sel.done)}</section>`;
+  }
+
+  if (!al.length) {
+    const empty = Array.from({ length: 8 }, (_, i) => ({ n: i + 1, teams: [] }));
+    return `<section class="card"><div class="bar"><div class="kicker">Alliances</div>${modeBtn}</div>
+        ${allianceTable8(empty)}
+        <p class="muted small">Alliances are not posted yet. Use Selection Mode to try out picks.</p></section>
+      <section class="card">${poolTable(dv.teams, false)}</section>`;
+  }
+
   const rows = po.map((m) => {
     const win = played(m) ? (m.rs > m.bs ? 'red' : m.bs > m.rs ? 'blue' : '') : '';
-    return `<tr data-match="${m.id}" class="${has(m, our()) ? 'mine' : ''} ${played(m) ? 'done' : ''}"><td class="l"><b>${m.label}</b></td><td class="l">${hhmm(eta(m, dv))}</td>
+    return `<tr data-match="${m.id}" class="${has(m, our()) ? 'mine' : ''} ${dv.next === m ? 'nextrow' : ''} ${played(m) ? 'done' : ''}"><td class="l"><b>${m.label}</b></td><td class="l">${hhmm(eta(m, dv))}</td>
       <td class="l redcell">${m.red.map((x) => teamBtn(x)).join('')}</td><td class="l bluecell">${m.blue.map((x) => teamBtn(x)).join('')}</td>
-      <td>${played(m) ? `<span class="sc red ${win === 'red' ? 'won' : ''}">${m.rs}</span>–<span class="sc blue ${win === 'blue' ? 'won' : ''}">${m.bs}</span>` : ''}</td>
+      <td>${played(m) ? `<span class="sc red ${win === 'red' ? 'won' : ''}">${m.rs}</span>–<span class="sc blue ${win === 'blue' ? 'won' : ''}">${m.bs}</span>` : (dv.next === m ? '<span class="tag">next</span>' : '')}</td>
       <td>${played(m) || m.pred?.pRed == null ? '' : `<span class="${m.pred.pRed >= 0.5 ? 'pr' : 'pb'}">${m.pred.pRed >= 0.5 ? 'Red' : 'Blue'} ${pct(Math.max(m.pred.pRed, 1 - m.pred.pRed))}</span>`}</td></tr>`;
   }).join('');
-  return `<section class="card"><div class="kicker">Alliances</div>${alliances}</section>
+  return `<section class="card"><div class="bar"><div class="kicker">Alliances</div>${modeBtn}</div>${allianceTable8(al)}
+      <p class="muted small">EPA and xP are summed over the captain and first two picks.</p></section>
     <section class="card"><div class="kicker">Playoff matches</div>
-    ${po.length ? `<table class="grid rows"><thead><tr><th class="l">Match</th><th class="l">Time</th><th class="l">Red</th><th class="l">Blue</th><th>Score</th><th>Favoured</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">The playoff schedule is not posted yet.</p>'}
+    ${po.length ? `<table class="grid rows"><thead><tr><th class="l">Match</th><th class="l">Time</th><th class="l">Red</th><th class="l">Blue</th><th>Score</th><th>Favored</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">The playoff schedule is not posted yet.</p>'}
+    </section>`;
+}
+
+// ---------------------------------------------------------------- friends and foes
+function viewScout(dv) {
+  const quals = dv.quals;
+  if (!quals.length) return '<section class="card"><div class="kicker">Friends and foes</div><p class="muted">The qualification schedule is not posted yet.</p></section>';
+  const liveIndex = quals.findIndex((m) => !played(m));
+  const live = liveIndex === -1 ? quals.length - 1 : liveIndex;
+  const index = Math.max(0, Math.min(quals.length - 1, S.scout.index ?? live));
+  const list = watchList(quals, index, our());
+  const { friend, foe, shared } = assignPicks(list.friends, list.foes);
+  const m = list.match;
+  const role = S.scout.role;
+
+  const card = (kind, e, others) => {
+    const title = kind === 'friends' ? 'Friends scout' : 'Foes scout';
+    if (!e) {
+      return `<section class="card"><div class="kicker">${title}</div><p class="muted">Nobody in ${m.id} ${kind === 'friends' ? `plays with ${our()}` : `plays against ${our()}`} later. Nothing to watch for this scout.</p></section>`;
+    }
+    const t = T(e.n);
+    const looks = e.lastLook ? `<b>Last look.</b> ${e.n} does not play again before then.`
+      : `Plays again before then: ${e.laterLooks.map((x) => x.id).join(', ')}.`;
+    return `<section class="card" data-team="${e.n}">
+      <div class="kicker">${title}</div>
+      <div class="watch"><div><div class="watch-n">${e.n}</div><div class="watch-name">${esc(t.name)}</div></div>
+        <span class="station ${e.side}">${e.side} ${e.station}</span></div>
+      <p class="meet">${kind === 'friends' ? `On ${our()}'s alliance` : `Against ${our()}`} in <b>${e.meet.id}</b>, ${e.away} ${e.away === 1 ? 'match' : 'matches'} after this one${e.meet.time != null ? ` (${hhmm(eta(e.meet, dv))})` : ''}.</p>
+      <p class="${e.lastLook ? 'last' : 'muted'}">${looks}</p>
+      <div class="facts three">
+        <div><span class="lab">xP</span><b>${num(t.xp)}</b>${dv.xpPlace[t.n] ? ` <span class="of">#${dv.xpPlace[t.n]} here</span>` : ''}</div>
+        <div><span class="lab">Auto</span><b>${num(t.xAuto ?? t.epaAuto)}</b></div>
+        <div><span class="lab">Teleop</span><b>${num(t.xTele ?? t.epaTele)}</b></div>
+      </div>
+      ${others.length ? `<p class="muted small">Also in this match: ${others.map((o) => `${o.n} (${kind === 'friends' ? 'with' : 'against'} us in ${o.meet.id})`).join(', ')}.</p>` : ''}
+    </section>`;
+  };
+
+  const next = comingUp(quals, index, our(), 6);
+  const pickCell = (e) => (e ? `${teamBtn({ n: e.n })}<span class="of">${e.lastLook ? 'last look, ' : ''}meets us in ${e.meet.id}</span>` : '<span class="of">nobody</span>');
+  const where = index === live ? (liveIndex === -1 ? 'Qualification is finished: showing the last match.' : 'This is the match on the field now, or the next one up.')
+    : `You stepped ${index < live ? 'back' : 'ahead'} by hand. The field is on ${quals[live].id}.`;
+  const inMatch = has(m, our());
+
+  return `<section class="card">
+      <div class="bar"><div><div class="kicker">Friends and foes · who to watch</div>
+          <div class="headline tight"><h2>${m.label}</h2><div class="when">${m.time != null ? `<b>${hhmm(eta(m, dv))}</b>` : ''}${inMatch ? ` · ${our()} plays in this match` : ''}</div></div></div>
+        <div class="right">
+          <div class="seg">${[['both', 'Both'], ['friends', 'Friends'], ['foes', 'Foes']].map(([k, label]) => `<button data-role="${k}" class="${role === k ? 'on' : ''}">${label}</button>`).join('')}</div>
+          <button class="btn" data-act="scout-prev" ${index === 0 ? 'disabled' : ''}>Previous</button>
+          <button class="btn" data-act="scout-next" ${index === quals.length - 1 ? 'disabled' : ''}>Next</button>
+          <button class="btn" data-act="scout-live" ${index === live ? 'disabled' : ''}>Live</button>
+        </div></div>
+      <div class="lineup" data-match="${m.id}"><span class="redcell">${m.red.map((x) => teamBtn(x)).join('')}</span><span class="vs">against</span><span class="bluecell">${m.blue.map((x) => teamBtn(x)).join('')}</span></div>
+      <p class="muted small">${where} The live match is taken to be the one after the latest posted result.${shared ? ' Both scouts have the same robot: it is the only one in this match that meets us later.' : ''}</p>
+    </section>
+    <div class="cols ${role === 'both' ? '' : 'one'}">
+      ${role !== 'foes' ? `<div class="col">${card('friends', friend, list.friends.filter((e) => e !== friend))}</div>` : ''}
+      ${role !== 'friends' ? `<div class="col">${card('foes', foe, list.foes.filter((e) => e !== foe))}</div>` : ''}
+    </div>
+    <section class="card gapabove"><div class="kicker">Coming up</div>
+      ${next.length ? `<table class="grid rows"><thead><tr><th class="l">Match</th><th class="l">Time</th>${role !== 'foes' ? '<th class="l">Friends scout</th>' : ''}${role !== 'friends' ? '<th class="l">Foes scout</th>' : ''}</tr></thead><tbody>
+        ${next.map((row) => `<tr data-match="${row.match.id}" class="${has(row.match, our()) ? 'mine' : ''}"><td class="l"><b>${row.match.id}</b></td><td class="l">${hhmm(eta(row.match, dv))}</td>${role !== 'foes' ? `<td class="l">${pickCell(row.friend)}</td>` : ''}${role !== 'friends' ? `<td class="l">${pickCell(row.foe)}</td>` : ''}</tr>`).join('')}
+        </tbody></table>` : '<p class="muted">No qualification matches after this one.</p>'}
+      <p class="muted small">A friend is a team that plays with ${our()} later; a foe plays against ${our()} later. A team with no other match before it meets ${our()} is a last look and goes first. Qualification matches only.</p>
     </section>`;
 }
 
@@ -336,24 +476,19 @@ function sheetTeam(n, dv) {
 
 function sheetSettings() {
   const s = S.settings;
-  const opts = S.events.map((e) => `<option value="${esc(e.code)}" ${e.code === s.eventCode && !S.autoEvent ? 'selected' : ''}>${esc(e.name)}${e.start ? ` (${shortDate(e.start)})` : ''}</option>`).join('');
-  return `<div class="sheet-head"><div><div class="kicker">Settings</div><h2>Event and data sources</h2></div><button class="btn" data-act="close">Close</button></div>
+  const opts = S.events.map((e) => `<option value="${esc(e.code)}" ${!s.demo && e.code === s.eventCode && !S.autoEvent ? 'selected' : ''}>${esc(e.name)}${e.start ? ` (${shortDate(e.start)})` : ''}</option>`).join('');
+  const fakes = Object.entries(DEMO_STAGES).map(([k, label]) => `<option value="demo:${k}" ${s.demo === k ? 'selected' : ''}>${label}</option>`).join('');
+  return `<div class="sheet-head"><div><div class="kicker">Settings</div><h2>Team and event</h2></div><button class="btn" data-act="close">Close</button></div>
     <form id="settings" autocomplete="off">
       <div class="fields">
         <label>Team number<input name="team" inputmode="numeric" value="${esc(s.team)}"></label>
         <label>Season<input name="season" inputmode="numeric" value="${esc(s.season)}"></label>
         <label>Refresh every (seconds)<input name="refresh" inputmode="numeric" value="${esc(s.refresh)}"></label>
       </div>
-      <label>Event<select name="eventPick"><option value="">Pick automatically (current or next event)</option>${opts}</select></label>
-      <label>Or type an event code<input name="eventCode" placeholder="For example NHALT" value="${S.autoEvent || S.events.some((e) => e.code === s.eventCode) ? '' : esc(s.eventCode)}" autocapitalize="characters"></label>
-      <div class="kicker gap">FIRST Events API</div>
-      <p class="muted small">${builtIn ? 'This dashboard already has FIRST sign-in details built in, so leave these empty. Fill them in only to use a different username and token on this device.'
-    : 'Official schedule, results and rankings come straight from FIRST. That needs a free username and token from <a href="https://frc-events.firstinspires.org/services/API" target="_blank" rel="noopener">frc-events.firstinspires.org/services/API</a>. Without them the dashboard uses Statbotics for schedule and results.'}</p>
-      <div class="fields">
-        <label>Username<input name="user" value="${esc(s.user)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-        <label>Token<input name="token" type="password" value="${esc(s.token)}" autocomplete="off"></label>
-      </div>
-      <label class="check"><input type="checkbox" name="demo" ${s.demo ? 'checked' : ''}> Show made-up demo data</label>
+      <label>Event<select name="eventPick"><option value="">Pick automatically (current or next event)</option>
+        ${opts ? `<optgroup label="${esc(s.season)} events for ${esc(s.team)}">${opts}</optgroup>` : ''}
+        <optgroup label="Fake events for practice">${fakes}</optgroup></select></label>
+      <label>Or type an event code<input name="eventCode" placeholder="For example NHALT" value="${s.demo || S.autoEvent || S.events.some((e) => e.code === s.eventCode) ? '' : esc(s.eventCode)}" autocapitalize="characters"></label>
       <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-act="clear">Clear saved event data</button></div>
     </form>`;
 }
@@ -362,23 +497,23 @@ function sheetSettings() {
 function renderHeader() {
   const d = S.data;
   const ev = S.events.find((e) => e.code === S.settings.eventCode);
-  const name = S.settings.demo ? 'Demo event' : (ev?.name || S.settings.eventName || S.settings.eventCode || 'No event chosen');
+  const name = S.settings.demo ? DEMO_STAGES[S.settings.demo] : (ev?.name || S.settings.eventName || S.settings.eventCode || 'No event chosen');
   const src = d ? [['Results', d.sources.results], ['EPA', d.sources.epa], ['xP', d.sources.xp]]
     .map(([k, v]) => `<span class="src ${v ? '' : 'off'}">${k}: ${v || 'none'}</span>`).join('') : '';
   $('#head').innerHTML = `<div class="ev"><div class="evname">${esc(name)}</div>
-      <div class="evsub">${ev?.place ? `${esc(ev.place)} · ` : ''}${ev?.start ? `${shortDate(ev.start)}${ev.end && !sameDay(ev.start, ev.end) ? ` – ${shortDate(ev.end)}` : ''} · ` : ''}${src}</div></div>
+      <div class="evsub">${S.settings.demo ? '' : ev?.place ? `${esc(ev.place)} · ` : ''}${ev?.start && !S.settings.demo ? `${shortDate(ev.start)}${ev.end && !sameDay(ev.start, ev.end) ? ` – ${shortDate(ev.end)}` : ''} · ` : ''}${src}</div></div>
     <div class="right">
       <div class="upd ${S.failed ? 'stale' : ''}">${S.loading ? 'Updating' : d ? `${S.failed ? 'Offline · data from' : 'Updated'} ${hhmm(d.loadedAt)}` : ''}</div>
       <button class="btn" data-act="refresh">Refresh</button><button class="btn" data-act="settings">Settings</button>
     </div>`;
-  $('#tabs').innerHTML = [['now', 'Now'], ['schedule', 'Schedule'], ['rankings', 'Rankings'], ['playoffs', 'Playoffs']]
+  $('#tabs').innerHTML = [['now', 'Now'], ['scout', 'Friends and foes'], ['schedule', 'Schedule'], ['rankings', 'Rankings'], ['playoffs', 'Playoffs']]
     .map(([k, label]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${label}</button>`).join('');
 }
 
 function banners() {
   const out = [];
-  if (S.settings.demo) out.push('Demo data: every team except yours and every score here is made up. Turn it off in Settings.');
-  else if (!hasCred(cred())) out.push('Results are not coming from FIRST yet. Add your FIRST API username and token in Settings.');
+  if (S.settings.demo) out.push('Fake event for practice: every team except yours and every score here is made up. Pick a real event in Settings.');
+  else if (!hasCred(cred())) out.push('This copy of the dashboard has no FIRST sign-in built in, so schedule and results come from Statbotics.');
   if (S.data) out.push(...S.data.notes.filter((n) => /could not|did not accept/.test(n)));
   return out.map((t) => `<div class="banner">${esc(t)}</div>`).join('');
 }
@@ -389,10 +524,10 @@ function renderView() {
   if (!S.data) {
     html = S.loading ? '<section class="card"><p class="muted">Loading event data.</p></section>'
       : `<section class="card"><div class="kicker">Nothing to show yet</div>
-        <p>${S.settings.eventCode ? 'No data could be loaded for this event.' : `No event was found for ${our()} in ${esc(S.settings.season)}.`} Choose an event and add your FIRST API details in Settings, or look at the demo.</p>
-        <div class="actions"><button class="btn primary" data-act="settings">Open settings</button><button class="btn" data-act="demo">Show demo data</button></div></section>`;
+        <p>${S.settings.eventCode ? 'No data could be loaded for this event.' : `No event was found for ${our()} in ${esc(S.settings.season)}.`} Choose an event in Settings, or open a fake event to try the screens.</p>
+        <div class="actions"><button class="btn primary" data-act="settings">Open settings</button><button class="btn" data-act="demo">Open a fake event</button></div></section>`;
   } else {
-    html = { now: viewNow, schedule: viewSchedule, rankings: viewRankings, playoffs: viewPlayoffs }[S.tab](dv);
+    html = { now: viewNow, scout: viewScout, schedule: viewSchedule, rankings: viewRankings, playoffs: viewPlayoffs }[S.tab](dv);
   }
   $('#view').innerHTML = banners() + html;
 }
@@ -426,7 +561,11 @@ let loadSeq = 0;
 async function refresh() {
   const seq = ++loadSeq;
   const s = S.settings;
-  if (s.demo) { S.data = demoEvent(our()); S.failed = false; S.loading = false; render(); return; }
+  if (s.demo) {
+    S.data = demoEvent(our(), s.demo); S.failed = false; S.loading = false;
+    S.sel.picks = store.get(selKey(), []);
+    render(); return;
+  }
   S.loading = true; renderHeader();
   try {
     if (!S.events.length || S.eventsFor !== `${s.season}:${s.team}:${hasCred(cred())}`) {
@@ -448,8 +587,10 @@ async function refresh() {
     // A refresh that lost the schedule (venue network dropped) must not wipe the saved copy.
     const worse = S.data && S.data.matches.length && !fresh.matches.length;
     if (worse) { S.failed = true; } else {
+      const changed = !S.data || S.data.key !== fresh.key;
       S.data = fresh; S.failed = false;
       store.set(cacheKey(), fresh);
+      if (changed) S.sel.picks = store.get(selKey(), []);
     }
   } catch {
     if (seq === loadSeq) S.failed = true;
@@ -462,17 +603,20 @@ function saveSettings(form) {
   const f = new FormData(form);
   const s = S.settings;
   const before = JSON.stringify(s);
+  const picked = String(f.get('eventPick') || '');
+  const typed = String(f.get('eventCode') || '').trim().toUpperCase();
   s.team = parseInt(f.get('team'), 10) || defaults.team;
   s.season = parseInt(f.get('season'), 10) || defaults.season;
   s.refresh = Math.max(15, parseInt(f.get('refresh'), 10) || 60);
-  s.eventCode = (String(f.get('eventCode') || '').trim().toUpperCase()) || String(f.get('eventPick') || '');
+  s.demo = !typed && picked.startsWith('demo:') ? picked.slice(5) : '';
+  s.eventCode = s.demo ? '' : (typed || picked);
   s.eventName = '';
   S.autoEvent = false;
-  s.user = String(f.get('user') || '').trim();
-  s.token = String(f.get('token') || '').trim();
-  s.demo = f.get('demo') === 'on';
   store.set('settings', s);
-  if (JSON.stringify(s) !== before) { S.data = null; S.notes = store.get(notesKey(), {}); }
+  if (JSON.stringify(s) !== before) {
+    S.data = null; S.notes = store.get(notesKey(), {});
+    S.scout.index = null; S.sel.on = false; S.sel.picks = [];
+  }
   S.sheet = null;
   schedule();
   refresh();
@@ -491,16 +635,45 @@ document.addEventListener('click', (e) => {
     if (act === 'refresh') refresh();
     else if (act === 'settings') openSheet({ type: 'settings' });
     else if (act === 'close') { S.sheet = null; renderSheet(); renderView(); }
-    else if (act === 'demo') { S.settings.demo = true; refresh(); }
+    else if (act === 'demo') { S.settings.demo = 'quals'; store.set('settings', S.settings); refresh(); }
+    else if (act.startsWith('scout-')) {
+      const quals = S.data.matches.filter((m) => m.level === 'qm');
+      const liveIndex = quals.findIndex((m) => !played(m));
+      const live = liveIndex === -1 ? quals.length - 1 : liveIndex;
+      const cur = S.scout.index ?? live;
+      const next = act === 'scout-live' ? live : Math.max(0, Math.min(quals.length - 1, cur + (act === 'scout-next' ? 1 : -1)));
+      S.scout.index = next === live ? null : next;
+      renderView();
+    } else if (act.startsWith('sel-')) {
+      if (act === 'sel-toggle') { S.sel.on = !S.sel.on; $('#view').scrollTop = 0; }
+      else if (act === 'sel-undo') S.sel.picks.pop();
+      else if (act === 'sel-reset') S.sel.picks = [];
+      store.set(selKey(), S.sel.picks);
+      renderView();
+    }
     else if (act === 'ours-on' || act === 'ours-off') { S.oursOnly = act === 'ours-on'; renderView(); }
     else if (act === 'clear') {
-      Object.keys(localStorage).filter((k) => k.startsWith('event:') || k === 'events').forEach((k) => store.del(k));
+      Object.keys(localStorage).filter((k) => k.startsWith('event:') || k.startsWith('selection:') || k === 'events').forEach((k) => store.del(k));
       S.events = []; S.data = null; S.sheet = null; refresh();
     }
     return;
   }
   const tab = e.target.closest('[data-tab]')?.dataset.tab;
   if (tab) { S.tab = tab; store.set('tab', tab); $('#view').scrollTop = 0; renderHeader(); renderView(); return; }
+  const role = e.target.closest('[data-role]')?.dataset.role;
+  if (role) { S.scout.role = role; renderView(); return; }
+  const posort = e.target.closest('[data-posort]')?.dataset.posort;
+  if (posort) { S.sel.sort = posort; renderView(); return; }
+  const pickN = e.target.closest('[data-pick]')?.dataset.pick;
+  if (pickN) {
+    // Selection Mode: a tap picks the team for the alliance whose turn it is.
+    const order = rankOrder(derive()).map((t) => t.n);
+    const before = runSelection(order, S.sel.picks);
+    S.sel.picks = [...before.picks, Number(pickN)];
+    store.set(selKey(), S.sel.picks);
+    renderView();
+    return;
+  }
   const sort = e.target.closest('[data-sort]')?.dataset.sort;
   if (sort) {
     const col = RANK_COLS.find((c) => c[0] === sort);

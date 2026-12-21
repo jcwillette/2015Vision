@@ -8,9 +8,10 @@ FRC Events, Statbotics and match13 while coordinating scouting, strategy and the
 | Screen | Contents |
 |---|---|
 | Now | 5687's rank, record, ranking score, EPA, xP and projected rank; the next match with both alliances, win chance and a countdown; how far the field is running behind; 5687's full schedule with results; the top 8 |
-| Schedule | Every match with teams, scores and the favoured alliance; filter to 5687 only |
+| Friends and foes | For the match on the field: which robot each of two scouts should watch because it plays with 5687 (a friend) or against 5687 (a foe) later, with "last look" warnings and the picks for the next six matches. Same rules as the Friends and Foes page |
+| Schedule | Every match with teams, scores, ranking points earned out of those possible, and the favored alliance; filter to 5687 only |
 | Rankings | Every team with ranking score, record, EPA (total, auto, teleop, endgame), xP and projected rank; tap a heading to sort |
-| Playoffs | Alliances with summed ratings, and playoff matches |
+| Playoffs | Before alliances are posted: an empty alliance table over the rankings, sortable by current or projected rank. After: alliances with summed ratings, and playoff matches. Selection Mode runs a simulated alliance selection at any time by tapping team numbers |
 | Match brief (tap a match) | Both alliances side by side with every rating, bonus RP rates and your scouting notes |
 | Team (tap a team) | Ratings by phase, all of its matches, and a notes box saved on the iPad |
 
@@ -25,7 +26,7 @@ when the venue network drops, and the header says how old the data is.
 | EPA and match predictions | [Statbotics API](https://www.statbotics.io/docs/rest) | Nothing |
 | xP, match predictions, projected rank | [match13 API](https://www.match13.com/docs/api/openapi.json) | A match13 key saved as a repository secret |
 
-Without FIRST credentials the dashboard falls back to Statbotics for schedule and results, and the
+Without the FIRST secrets the dashboard falls back to Statbotics for schedule and results, and the
 header shows which source is in use.
 
 match13 does not answer requests from web pages and its key must stay private, so the iPad cannot
@@ -50,7 +51,7 @@ be up to about 15 minutes old (GitHub sometimes runs scheduled jobs late).
    them in its source; they only unlock public match data and can be replaced by changing the
    secrets. The match13 key is used only inside the job and is never published.
 3. **Run the publish job** (Actions, Publish dashboard, Run workflow) after changing a secret.
-   Without the FIRST secrets, each device asks for the details in Settings instead.
+   Without the FIRST secrets, the dashboard falls back to Statbotics for schedule and results.
 4. **Add it to the home screen.** In Safari: Share, Add to Home Screen. It then opens full screen
    like an app.
 
@@ -58,7 +59,10 @@ The event is picked automatically (an event on now, else the next one, else the 
 another in Settings. To get xP for an event 5687 is not attending, add its key to `extraEvents` in
 `config.json`, for example `"2026necmp"`.
 
-Add `?demo=1` to the address to see the screens with made-up data.
+Three fake events are built in for practice: one in qualification matches, one waiting on alliance
+selection and one in playoffs. Pick one under Event in Settings, or add `?demo=quals`,
+`?demo=selection` or `?demo=playoffs` to the address. Every team except 5687 and every score in
+them is made up.
 
 ## Assumptions
 
@@ -68,7 +72,7 @@ Add `?demo=1` to the address to see the screens with made-up data.
   time zone.
 - match13's `winProb` is read as the red alliance's win chance.
 - Where neither site predicts a match, the win chance is a rough estimate from summed ratings and is
-  labelled as an estimate.
+  labeled as an estimate.
 
 ## Layout
 
@@ -76,24 +80,26 @@ Add `?demo=1` to the address to see the screens with made-up data.
 web/            the dashboard itself: plain HTML, CSS and JavaScript, no build step
   js/api.js     talks to FIRST, Statbotics and the match13 files; one common data shape
   js/app.js     screens and interaction
-  js/demo.js    made-up event for trying the screens
+  js/demo.js    three fake events for trying the screens
+  js/scout.js   friends and foes logic
+  js/select.js  simulated alliance selection
   sw.js         keeps the app available offline
 scripts/        fetch-match13.mjs, run by the scheduled job
 config.json     team number and extra events for the match13 job
 ```
 
 To run it on a computer: `python3 -m http.server --directory web 8000`, then open
-`http://localhost:8000/?demo=1`.
+`http://localhost:8000/?demo=quals`.
 
 ## Later: an App Store app
 
 `web/` is a self-contained web app with a manifest and icons, so it can be wrapped as a native iOS
 app with [Capacitor](https://capacitorjs.com/docs/ios) (`webDir: "web"`) once an Apple developer
-licence is available. A native app can call match13 directly, with the key kept in the iOS keychain,
+license is available. A native app can call match13 directly, with the key kept in the iOS keychain,
 which would remove the 15-minute delay on xP.
 
 ## Style
 
 Jake Willette style adapted for dark mode: pine-tinted dark grounds, forest green as the identity
-colour, flat square cards, Carlito (metric-compatible with Calibri, bundled under the SIL Open Font
+color, flat square cards, Carlito (metric-compatible with Calibri, bundled under the SIL Open Font
 License). Red and blue mark the two alliances; that is the one departure from the single red accent.

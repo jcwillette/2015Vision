@@ -115,8 +115,25 @@ function firstMatch(m, level) {
     red: side('red'), blue: side('blue'),
     rs: played ? m.scoreRedFinal : null,
     bs: played ? m.scoreBlueFinal : null,
-    pred: null,
+    pred: null, rp: null,
   };
+}
+
+// Ranking points from FIRST's score details. Each alliance's entry carries its RP total and a
+// true/false field per bonus RP whose name ends in "Achieved" (the names change every season).
+// The most an alliance can earn is 3 for the win plus one per bonus.
+function firstRp(score) {
+  const out = { red: null, blue: null, max: null, redBonus: [], blueBonus: [] };
+  for (const a of score.alliances || []) {
+    const color = String(a.alliance || '').toLowerCase();
+    if (color !== 'red' && color !== 'blue' || a.rp == null) continue;
+    const bonus = Object.keys(a).filter((k) => /Achieved$/.test(k) && typeof a[k] === 'boolean');
+    out[color] = a.rp;
+    out.max = 3 + bonus.length;
+    out[`${color}Bonus`] = bonus.filter((k) => a[k])
+      .map((k) => k.replace(/Achieved$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());
+  }
+  return out.red == null || out.blue == null ? null : out;
 }
 
 async function loadFirst(cred, season, code) {
@@ -131,7 +148,7 @@ async function loadFirst(cred, season, code) {
       return null;
     }
   };
-  const [teams, qual, playoff, ranks, alliances] = await Promise.all([
+  const [teams, qual, playoff, ranks, alliances, scores] = await Promise.all([
     opt('Team list', async () => {
       const all = [];
       let page = 1; let total = 1;
@@ -147,8 +164,9 @@ async function loadFirst(cred, season, code) {
     opt('Playoff schedule', () => firstGet(cred, season, `schedule/${code}/Playoff/hybrid`)),
     opt('Rankings', () => firstGet(cred, season, `rankings/${code}`)),
     opt('Alliances', () => firstGet(cred, season, `alliances/${code}`)),
+    opt('Score details', () => firstGet(cred, season, `scores/${code}/Qualification`)),
   ]);
-  if (unreachable === 5) throw new Error('no connection');
+  if (unreachable === 6) throw new Error('no connection');
   out.teams = (teams || []).map((t) => ({ n: t.teamNumber, name: t.nameShort || `Team ${t.teamNumber}` }));
   out.matches = [
     ...(pick(qual, 'Schedule') || []).map((m) => firstMatch(m, 'qm')),
@@ -156,6 +174,8 @@ async function loadFirst(cred, season, code) {
     // played. They have no start time, so they are left out until they get one or a score.
     ...(pick(playoff, 'Schedule') || []).filter((m) => m.startTime || m.scoreRedFinal != null).map((m) => firstMatch(m, 'po')),
   ];
+  const rpByMatch = Object.fromEntries((pick(scores, 'MatchScores') || []).map((sc) => [sc.matchNumber, firstRp(sc)]));
+  out.matches.forEach((m) => { if (m.level === 'qm' && m.rs != null) m.rp = rpByMatch[m.n] || null; });
   out.rankings = (pick(ranks, 'Rankings') || []).map((r) => ({
     n: r.teamNumber, rank: r.rank, rs: r.sortOrder1, w: r.wins, l: r.losses, t: r.ties, played: r.matchesPlayed,
   }));
@@ -192,6 +212,7 @@ function sbMatch(m) {
     bs: played ? res.blue_score : null,
     pred: p.red_win_prob != null
       ? { pRed: p.red_win_prob, red: p.red_score ?? null, blue: p.blue_score ?? null, src: 'Statbotics' } : null,
+    rp: null,
   };
 }
 
@@ -270,7 +291,7 @@ async function loadMatch13(key) {
         id: lvl === 'qm' ? `Q${n}` : lvl === 'sf' ? `M${n}` : `F${n}`,
         level: lvl === 'qm' ? 'qm' : 'po', n: lvl === 'f' ? 13 + n : n,
         label: lvl === 'qm' ? `Qual ${n}` : lvl === 'sf' ? `Playoff ${n}` : `Final ${n}`,
-        keyTail: tail, time: null, actual: null, red: side('red'), blue: side('blue'), rs: null, bs: null, pred: null,
+        keyTail: tail, time: null, actual: null, red: side('red'), blue: side('blue'), rs: null, bs: null, pred: null, rp: null,
       });
     }
     if (!p || p.winProb == null) continue;

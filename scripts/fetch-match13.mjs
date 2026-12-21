@@ -32,7 +32,7 @@ async function get(route) {
 const optional = (route) => get(route).catch((e) => { console.log(`  skipped ${e.message}`); return null; });
 
 const keys = new Set((config.extraEvents || []).map((k) => String(k).toLowerCase()));
-const mine = await optional(`/v1/teams/${config.team}/years/${year}/events`);
+const mine = await optional(`/v1/teams/${config.team}/years/${year}/events?scope=all`);
 for (const e of mine?.events || []) keys.add(e.eventKey);
 
 const done = [];
@@ -41,7 +41,7 @@ for (const eventKey of keys) {
   console.log(eventKey);
   const teams = await optional(`/v1/events/${eventKey}/teams`);
   if (!teams) continue;
-  const matches = await optional(`/v1/events/${eventKey}/matches`);
+  const matches = await optional(`/v1/events/${eventKey}/matches?scope=all`);
   const sim = await optional(`/v1/events/${eventKey}/sim`);
   await writeFile(path.join(outDir, `${eventKey}.json`), JSON.stringify({
     eventKey, fetchedAt: new Date().toISOString(), teams: teams.teams || [], matches: matches?.matches || [], sim,

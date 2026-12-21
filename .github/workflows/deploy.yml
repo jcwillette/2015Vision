@@ -1,0 +1,41 @@
+# Publishes the dashboard to GitHub Pages and refreshes the match13 xP files.
+# Runs when main changes, every 15 minutes, and on demand from the Actions tab.
+name: Publish dashboard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch match13 xP
+        env:
+          MATCH13_KEY: ${{ secrets.MATCH13_KEY }}
+        run: node scripts/fetch-match13.mjs web/data/m13
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deploy
+        uses: actions/deploy-pages@v4

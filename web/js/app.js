@@ -21,7 +21,7 @@ const S = {
   oursOnly: false,
   notes: {},
   scout: { index: null, role: 'both' },   // index null follows the live match
-  sel: { on: false, picks: [], sort: 'rank' },
+  sel: { on: false, picks: [], sort: 'rank', basis: store.get('selBasis', 'rank') },   // basis: 'rank' | 'projRank'
 };
 delete S.settings.user; delete S.settings.token;   // sign-in details are no longer kept on the device
 if (S.settings.demo === true) S.settings.demo = 'quals';
@@ -277,9 +277,14 @@ function viewRankings(dv) {
   </section>`;
 }
 
-// The ranking order alliance selection works from: official rank, then projected rank, then EPA.
-function rankOrder(dv) {
-  const key = (t) => [t.rank ?? 1e6, t.projRank ?? 1e6, -(t.epa ?? 0), t.n];
+// The order alliance selection works from. 'rank' is the official ranking so far; 'projRank' is
+// match13's projected final ranking. Teams missing the chosen number fall back to the other one,
+// then to EPA, so every team always has a place.
+function rankOrder(dv, basis = S.sel.basis) {
+  const big = 1e6;
+  const key = (t) => (basis === 'projRank'
+    ? [t.projRank ?? big, t.rank ?? big, -(t.epa ?? 0), t.n]
+    : [t.rank ?? big, t.projRank ?? big, -(t.epa ?? 0), t.n]);
   return [...dv.teams].sort((a, b) => { const x = key(a); const y = key(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3]; });
 }
 
@@ -333,9 +338,11 @@ function viewPlayoffs(dv) {
     return `<section class="card">
         <div class="bar"><div class="kicker">Selection Mode · simulated alliances</div>
           <div class="right"><button class="btn" data-act="sel-undo" ${sel.picks.length ? '' : 'disabled'}>Undo</button><button class="btn" data-act="sel-reset" ${sel.picks.length ? '' : 'disabled'}>Start over</button>${modeBtn}</div></div>
-        <p class="status">${status}</p>
+        <div class="bar"><p class="status">${status}</p>
+          <div class="seg" role="group" aria-label="Seed alliances from">${[['rank', 'From current rank'], ['projRank', 'From projected rank']].map(([k, label]) => `<button data-basis="${k}" class="${S.sel.basis === k ? 'on' : ''}">${label}</button>`).join('')}</div></div>
+        ${S.sel.basis === 'projRank' && !dv.teams.some((t) => t.projRank != null) ? '<p class="muted small">No projected ranks are available for this event, so current rank is being used.</p>' : ''}
         ${allianceTable8(sel.alliances, { turn: sel.turn })}
-        <p class="muted small">Captains are the top-ranked teams still available, so picking a captain moves the teams below up. Round 1 runs from alliance 1 to 8 and round 2 from 8 to 1. A faded number is who would be captain as things stand. This is a what-if and changes nothing official.</p>
+        <p class="muted small">Captains are the top teams still available by ${S.sel.basis === 'projRank' ? 'projected final rank (match13 simulation)' : 'current rank'}, so picking a captain moves the teams below up. Round 1 runs from alliance 1 to 8 and round 2 from 8 to 1. A faded number is who would be captain as things stand. This is a what-if and changes nothing official.</p>
       </section>
       <section class="card">${poolTable(sel.avail.map(T), !sel.done)}</section>`;
   }
@@ -662,6 +669,13 @@ document.addEventListener('click', (e) => {
   if (tab) { S.tab = tab; store.set('tab', tab); $('#view').scrollTop = 0; renderHeader(); renderView(); return; }
   const role = e.target.closest('[data-role]')?.dataset.role;
   if (role) { S.scout.role = role; renderView(); return; }
+  const basis = e.target.closest('[data-basis]')?.dataset.basis;
+  if (basis) {
+    // Switching the seeding changes who the captains are, so earlier picks no longer apply.
+    if (basis !== S.sel.basis) { S.sel.basis = basis; S.sel.picks = []; S.sel.sort = basis; store.set('selBasis', basis); store.set(selKey(), []); }
+    renderView();
+    return;
+  }
   const posort = e.target.closest('[data-posort]')?.dataset.posort;
   if (posort) { S.sel.sort = posort; renderView(); return; }
   const pickN = e.target.closest('[data-pick]')?.dataset.pick;

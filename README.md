@@ -11,7 +11,7 @@ FRC Events, Statbotics and match13 while coordinating scouting, strategy and the
 | Friends and foes | For the match on the field: which robot each of two scouts should watch because it plays with 5687 (a friend) or against 5687 (a foe) later, with "last look" warnings and the picks for the next six matches. Same rules as the Friends and Foes page |
 | Schedule | Every match with teams, scores, ranking points earned out of those possible, and the favored alliance; filter to 5687 only |
 | Rankings | Every team with ranking score, record, EPA (total, auto, teleop, endgame), xP and projected rank; tap a heading to sort |
-| Playoffs | Before alliances are posted: an empty alliance table over the rankings, sortable by current or projected rank. After: alliances with summed ratings, and playoff matches. Selection Mode runs a simulated alliance selection at any time by tapping team numbers |
+| Playoffs | Before alliances are posted: an empty alliance table over the rankings, sortable by current or projected rank. After: alliances with summed ratings, and playoff matches. Selection Mode runs a simulated alliance selection at any time by tapping team numbers, seeded from current rank or from projected final rank |
 | Match brief (tap a match) | Both alliances side by side with every rating, bonus RP rates and your scouting notes |
 | Team (tap a team) | Ratings by phase, all of its matches, and a notes box saved on the iPad |
 

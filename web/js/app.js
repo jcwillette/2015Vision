@@ -173,7 +173,7 @@ function viewNow(dv) {
   }
 
   const delayMin = dv.delay == null ? null : Math.round(dv.delay / 60000);
-  const pace = delayMin == null ? 'No timing yet' : delayMin > 1 ? `${delayMin} min behind` : delayMin < -1 ? `${-delayMin} min ahead` : 'On time';
+  const pace = !dv.next && dv.last ? 'All posted matches played' : delayMin == null ? 'No timing yet' : delayMin > 1 ? `${delayMin} min behind` : delayMin < -1 ? `${-delayMin} min ahead` : 'On time';
   const qPlayed = dv.quals.filter(played).length;
   const field = `<section class="card">
     <div class="kicker">Field</div>

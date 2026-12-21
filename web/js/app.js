@@ -173,7 +173,7 @@ function viewNow(dv) {
   }
 
   const delayMin = dv.delay == null ? null : Math.round(dv.delay / 60000);
-  const pace = delayMin == null ? 'No timing yet' : delayMin > 1 ? `${delayMin} min behind` : delayMin < -1 ? `${-delayMin} min ahead` : 'On time';
+  const pace = !dv.next && dv.last ? 'All posted matches played' : delayMin == null ? 'No timing yet' : delayMin > 1 ? `${delayMin} min behind` : delayMin < -1 ? `${-delayMin} min ahead` : 'On time';
   const qPlayed = dv.quals.filter(played).length;
   const field = `<section class="card">
     <div class="kicker">Field</div>
@@ -271,7 +271,7 @@ function viewPlayoffs(dv) {
     const v = a.teams.slice(0, 3).map((n) => T(n)[key]);
     return v.some((x) => x == null) ? null : v.reduce((x, y) => x + y, 0);
   };
-  const alliances = al.length ? `<table class="grid rows"><thead><tr><th>Alliance</th><th class="l">Captain</th><th class="l">Pick 1</th><th class="l">Pick 2</th><th class="l">Backup</th><th>EPA (top 3)</th><th>xP (top 3)</th></tr></thead><tbody>
+  const alliances = al.length ? `<table class="grid rows"><thead><tr><th>Alliance</th><th class="l">Captain</th><th class="l">Pick 1</th><th class="l">Pick 2</th><th class="l">4th or backup</th><th>EPA (top 3)</th><th>xP (top 3)</th></tr></thead><tbody>
     ${al.map((a) => `<tr class="${a.teams.includes(our()) ? 'usrow' : ''}"><td>${a.n}</td>${[0, 1, 2, 3].map((i) => `<td class="l">${a.teams[i] ? teamBtn({ n: a.teams[i] }) : ''}</td>`).join('')}<td>${num(sum(a, 'epa'))}</td><td>${num(sum(a, 'xp'))}</td></tr>`).join('')}
     </tbody></table>` : '<p class="muted">Alliances are not posted yet. Until they are, sort the Rankings tab by EPA or xP to see the strongest available teams.</p>';
   const rows = po.map((m) => {

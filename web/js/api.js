@@ -152,7 +152,9 @@ async function loadFirst(cred, season, code) {
   out.teams = (teams || []).map((t) => ({ n: t.teamNumber, name: t.nameShort || `Team ${t.teamNumber}` }));
   out.matches = [
     ...(pick(qual, 'Schedule') || []).map((m) => firstMatch(m, 'qm')),
-    ...(pick(playoff, 'Schedule') || []).map((m) => firstMatch(m, 'po')),
+    // FIRST lists "if needed" playoff matches (such as the final tiebreaker) that may never be
+    // played. They have no start time, so they are left out until they get one or a score.
+    ...(pick(playoff, 'Schedule') || []).filter((m) => m.startTime || m.scoreRedFinal != null).map((m) => firstMatch(m, 'po')),
   ];
   out.rankings = (pick(ranks, 'Rankings') || []).map((r) => ({
     n: r.teamNumber, rank: r.rank, rs: r.sortOrder1, w: r.wins, l: r.losses, t: r.ties, played: r.matchesPlayed,

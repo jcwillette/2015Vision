@@ -1,6 +1,7 @@
 import { esc, hhmm, relTime, num, pct, store, dayName, shortDate, sameDay } from './util.js';
 import { listEvents, chooseEvent, loadEvent, hasCred, eventKey } from './api.js';
 import { demoEvent } from './demo.js';
+import { BUILT_IN_FIRST_USERNAME, BUILT_IN_FIRST_KEY } from './config.js';
 
 // ---------------------------------------------------------------- state
 const params = new URLSearchParams(location.search);
@@ -22,7 +23,11 @@ const notesKey = () => `notes:${S.settings.season}`;
 S.notes = store.get(notesKey(), {});
 
 const $ = (sel) => document.querySelector(sel);
-const cred = () => ({ user: S.settings.user, token: S.settings.token });
+// Details typed on this device win; otherwise the ones built into the published page are used.
+const builtIn = Boolean(BUILT_IN_FIRST_USERNAME && BUILT_IN_FIRST_KEY);
+const cred = () => (S.settings.user && S.settings.token
+  ? { user: S.settings.user, token: S.settings.token }
+  : { user: BUILT_IN_FIRST_USERNAME, token: BUILT_IN_FIRST_KEY });
 const our = () => Number(S.settings.team);
 const cacheKey = () => `event:${S.settings.season}:${S.settings.eventCode}`;
 
@@ -342,7 +347,8 @@ function sheetSettings() {
       <label>Event<select name="eventPick"><option value="">Pick automatically (current or next event)</option>${opts}</select></label>
       <label>Or type an event code<input name="eventCode" placeholder="For example NHALT" value="${S.autoEvent || S.events.some((e) => e.code === s.eventCode) ? '' : esc(s.eventCode)}" autocapitalize="characters"></label>
       <div class="kicker gap">FIRST Events API</div>
-      <p class="muted small">Official schedule, results and rankings come straight from FIRST. That needs a free username and token from <a href="https://frc-events.firstinspires.org/services/API" target="_blank" rel="noopener">frc-events.firstinspires.org/services/API</a>. They are saved on this iPad only. Without them the dashboard uses Statbotics for schedule and results.</p>
+      <p class="muted small">${builtIn ? 'This dashboard already has FIRST sign-in details built in, so leave these empty. Fill them in only to use a different username and token on this device.'
+    : 'Official schedule, results and rankings come straight from FIRST. That needs a free username and token from <a href="https://frc-events.firstinspires.org/services/API" target="_blank" rel="noopener">frc-events.firstinspires.org/services/API</a>. Without them the dashboard uses Statbotics for schedule and results.'}</p>
       <div class="fields">
         <label>Username<input name="user" value="${esc(s.user)}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
         <label>Token<input name="token" type="password" value="${esc(s.token)}" autocomplete="off"></label>

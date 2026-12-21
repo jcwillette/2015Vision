@@ -21,7 +21,7 @@ when the venue network drops, and the header says how old the data is.
 
 | Data | Source | Needs |
 |---|---|---|
-| Schedule, results, rankings, alliances, team list | [FIRST Events API](https://frc-events.firstinspires.org/services/API) | A free username and token, typed into Settings on the iPad |
+| Schedule, results, rankings, alliances, team list | [FIRST Events API](https://frc-events.firstinspires.org/services/API) | A free username and token, saved as repository secrets |
 | EPA and match predictions | [Statbotics API](https://www.statbotics.io/docs/rest) | Nothing |
 | xP, match predictions, projected rank | [match13 API](https://www.match13.com/docs/api/openapi.json) | A match13 key saved as a repository secret |
 
@@ -37,10 +37,20 @@ be up to about 15 minutes old (GitHub sometimes runs scheduled jobs late).
 
 1. **Turn on hosting.** In the repository on GitHub: Settings, Pages, set Source to "GitHub Actions".
    After the next change to `main` the dashboard is at `https://jcwillette.github.io/2015Vision/`.
-2. **Add the match13 key.** Settings, Secrets and variables, Actions, New repository secret.
-   Name it `MATCH13_KEY` and paste the key. Skip this and everything works except xP.
-3. **Get a FIRST API token** at <https://frc-events.firstinspires.org/services/API>, open the
-   dashboard on the iPad, tap Settings and enter the username and token. They stay on the iPad.
+2. **Add the secrets.** Settings, Secrets and variables, Actions, New repository secret:
+
+   | Secret | Value |
+   |---|---|
+   | `FIRST_API_USERNAME` | The FIRST API username |
+   | `FIRST_API_KEY` | The FIRST API key (authorization token) |
+   | `MATCH13_KEY` (or `MATCH13_API_KEY`) | The match13 key |
+
+   These are the same names the Friends and Foes repository uses. The FIRST details are built
+   into the published page, so no device has to type them. Anyone who opens the page can read
+   them in its source; they only unlock public match data and can be replaced by changing the
+   secrets. The match13 key is used only inside the job and is never published.
+3. **Run the publish job** (Actions, Publish dashboard, Run workflow) after changing a secret.
+   Without the FIRST secrets, each device asks for the details in Settings instead.
 4. **Add it to the home screen.** In Safari: Share, Add to Home Screen. It then opens full screen
    like an app.
 

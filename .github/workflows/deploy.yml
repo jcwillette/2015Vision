@@ -29,9 +29,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Builds the FIRST sign-in details into the published page so no device has to type them.
+      # They come from the repository secrets and are never stored in the repository itself.
+      # Anyone who opens the published page can read them in its source; they only unlock
+      # public match data and can be replaced by changing the secrets.
+      - name: Build in the FIRST sign-in details
+        env:
+          FIRST_API_USERNAME: ${{ secrets.FIRST_API_USERNAME }}
+          FIRST_API_KEY: ${{ secrets.FIRST_API_KEY }}
+        run: |
+          node -e '
+            const read = (name) => (process.env[name] ?? "").trim();
+            const user = read("FIRST_API_USERNAME");
+            const key = read("FIRST_API_KEY");
+            if (!user || !key) console.log("::warning::FIRST_API_USERNAME or FIRST_API_KEY is not set. The dashboard will ask for them in Settings.");
+            require("fs").writeFileSync("web/js/config.js", [
+              `export const BUILT_IN_FIRST_USERNAME = ${JSON.stringify(user)};`,
+              `export const BUILT_IN_FIRST_KEY = ${JSON.stringify(key)};`,
+              "",
+            ].join("\n"));
+          '
       - name: Fetch match13 xP
         env:
-          MATCH13_KEY: ${{ secrets.MATCH13_KEY }}
+          MATCH13_KEY: ${{ secrets.MATCH13_KEY || secrets.MATCH13_API_KEY }}
         run: node scripts/fetch-match13.mjs web/data/m13
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

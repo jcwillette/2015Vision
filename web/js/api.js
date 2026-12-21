@@ -56,7 +56,17 @@ export async function listEvents(season, team, cred) {
       source: 'FIRST',
     })).sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
   }
-  const rows = await sbGet(`team_events?team=${team}&year=${season}&limit=100`);
+  let rows;
+  try {
+    rows = await sbGet(`team_events?team=${team}&year=${season}&limit=100`);
+  } catch {
+    // Statbotics is down: use the list of events the match13 job saved. It has keys only.
+    const idx = await getJson('./data/m13/index.json');
+    return (idx.events || []).filter((k) => String(k).startsWith(String(season))).map((k) => ({
+      code: String(k).replace(/^\d{4}/, '').toUpperCase(), key: k, name: String(k).replace(/^\d{4}/, '').toUpperCase(),
+      start: null, end: null, place: '', source: 'match13',
+    }));
+  }
   return rows.map((r) => ({
     code: String(r.event).replace(/^\d{4}/, '').toUpperCase(),
     key: r.event,
@@ -243,15 +253,33 @@ async function loadMatch13(key) {
     epa: t.epa ?? null,
   }));
   const preds = {};
+  const matches = [];
   for (const m of (pick(d.matches, 'matches') || d.matches || [])) {
     const p = m.pred;
+    const tail = String(m.key).split('_')[1] || '';
+    const parts = /^(qm|sf|f)(\d+)(?:m(\d+))?$/.exec(tail);
+    if (parts && m.teams && !m.bye) {
+      // Enough to rebuild who plays whom when no other source has the schedule. No times or scores.
+      const [, lvl, a, b] = parts;
+      const side = (color) => Object.entries(m.teams).filter(([, v]) => v.alliance === color)
+        .sort((x, y) => (x[1].position ?? 0) - (y[1].position ?? 0)).map(([n]) => ({ n: Number(n), sur: false, dq: false }));
+      const n = lvl === 'qm' ? Number(a) : lvl === 'sf' ? Number(a) : Number(b ?? a);
+      matches.push({
+        id: lvl === 'qm' ? `Q${n}` : lvl === 'sf' ? `M${n}` : `F${n}`,
+        level: lvl === 'qm' ? 'qm' : 'po', n: lvl === 'f' ? 13 + n : n,
+        label: lvl === 'qm' ? `Qual ${n}` : lvl === 'sf' ? `Playoff ${n}` : `Final ${n}`,
+        keyTail: tail, time: null, actual: null, red: side('red'), blue: side('blue'), rs: null, bs: null, pred: null,
+      });
+    }
     if (!p || p.winProb == null) continue;
     // Assumption: match13's winProb is the red alliance's chance to win.
     preds[String(m.key).split('_')[1]] = { pRed: p.winProb, red: p.redScore ?? null, blue: p.blueScore ?? null, src: 'match13' };
   }
   const sim = {};
   for (const t of ((d.sim && d.sim.teams) || [])) sim[t.teamNumber] = { rank: t.meanRank, rps: t.meanRps };
-  return { teams, preds, sim, fetchedAt: parseTime(d.fetchedAt) };
+  const order = { qm: 0, po: 1 };
+  matches.sort((x, y) => order[x.level] - order[y.level] || x.n - y.n);
+  return { teams, preds, sim, matches, fetchedAt: parseTime(d.fetchedAt) };
 }
 
 // ---------------------------------------------------------------- everything for one event
@@ -295,7 +323,7 @@ export async function loadEvent({ season, code, cred }) {
 
   const [sb, m13] = await Promise.all([
     loadStatbotics(key, season, Object.keys(teams).map(Number)).catch((e) => {
-      notes.push(`Statbotics could not be reached (${e.message}). EPA is missing.`);
+      notes.push(`Statbotics could not be reached (${e.message}). EPA comes from match13's copy where it has one.`);
       return null;
     }),
     loadMatch13(key).catch(() => null),
@@ -322,12 +350,18 @@ export async function loadEvent({ season, code, cred }) {
 
   if (m13) {
     sources.xp = 'match13';
+    const known = Object.keys(teams).length > 0; // only add teams when no other source listed them
     for (const t of m13.teams) {
-      if (!teams[t.n] && Object.keys(teams).length) continue;
+      if (!teams[t.n] && known) continue;
       const cur = team(t.n);
       Object.assign(cur, { xp: t.xp, xpStart: t.xpStart, xAuto: t.xAuto, xTele: t.xTele, xEnd: t.xEnd, xRp: t.xRp });
       if (cur.epa == null && t.epa != null) { cur.epa = t.epa; sources.epa ||= 'match13'; }
       if (m13.sim[t.n]) cur.projRank = m13.sim[t.n].rank;
+    }
+    if (!matches.length && m13.matches.length) {
+      matches = m13.matches;
+      sources.results = 'match13 (no scores)';
+      notes.push('Schedule could not be loaded from FIRST or Statbotics. Showing match13 pairings without times or scores.');
     }
     // match13's prediction takes priority over Statbotics' when both exist.
     matches.forEach((m) => { if (m13.preds[m.keyTail]) m.pred = m13.preds[m.keyTail]; });

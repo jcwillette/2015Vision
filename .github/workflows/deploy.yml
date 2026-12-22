@@ -1,12 +1,14 @@
 # Publishes the dashboard to GitHub Pages and refreshes the match13 xP files.
-# Runs when main changes, every 15 minutes, and on demand from the Actions tab.
+# Runs when main changes, about every 15 minutes, and on demand from the Actions tab.
 name: Publish dashboard
 
 on:
   push:
     branches: [main]
   schedule:
-    - cron: '*/15 * * * *'
+    # Every 15 minutes, but not on the quarter-hour marks: GitHub is busiest then and delays or
+    # drops scheduled runs. It starts them when it has room, so runs can still be late.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:

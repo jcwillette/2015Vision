@@ -30,9 +30,16 @@ Without the FIRST secrets the dashboard falls back to Statbotics for schedule an
 header shows which source is in use.
 
 match13 does not answer requests from web pages and its key must stay private, so the iPad cannot
-call it directly. Instead a scheduled job in this repository (`.github/workflows/deploy.yml`) calls
-match13 every 15 minutes and publishes the answers as files next to the dashboard. xP can therefore
-be up to about 15 minutes old (GitHub sometimes runs scheduled jobs late).
+call it directly. There are two ways around that, and the dashboard uses whichever is available:
+
+- **Live (optional, recommended for events).** A free Cloudflare Worker (`worker/`) holds the key
+  and passes match13's answers to the dashboard, at most 1 minute old. Set-up takes about 15
+  minutes: see [docs/live-xp-setup.md](docs/live-xp-setup.md). The header reads "xP: match13 live".
+- **Saved files (always on, the backup).** A scheduled job in this repository
+  (`.github/workflows/deploy.yml`) calls match13 and publishes the answers as files next to the
+  dashboard. It is set for every 15 minutes, but GitHub starts scheduled jobs only when it has
+  room and in practice ran it about every 6 hours. The header shows the file's time, for example
+  "xP: match13 as of 14:07".
 
 ## Set-up
 
@@ -45,6 +52,7 @@ be up to about 15 minutes old (GitHub sometimes runs scheduled jobs late).
    | `FIRST_API_USERNAME` | The FIRST API username |
    | `FIRST_API_KEY` | The FIRST API key (authorization token) |
    | `MATCH13_KEY` (or `MATCH13_API_KEY`) | The match13 key |
+   | `MATCH13_PROXY_URL` (optional) | The address of the live xP Worker, see [docs/live-xp-setup.md](docs/live-xp-setup.md) |
 
    These are the same names the Friends and Foes repository uses. The FIRST details are built
    into the published page, so no device has to type them. Anyone who opens the page can read
@@ -78,13 +86,15 @@ them is made up.
 
 ```
 web/            the dashboard itself: plain HTML, CSS and JavaScript, no build step
-  js/api.js     talks to FIRST, Statbotics and the match13 files; one common data shape
+  js/api.js     talks to FIRST, Statbotics and match13 (Worker or files); one common data shape
   js/app.js     screens and interaction
   js/demo.js    three fake events for trying the screens
   js/scout.js   friends and foes logic
   js/select.js  simulated alliance selection
   sw.js         keeps the app available offline
 scripts/        fetch-match13.mjs, run by the scheduled job
+worker/         the optional Cloudflare Worker for live xP
+docs/           live-xp-setup.md
 config.json     team number and extra events for the match13 job
 ```
 
@@ -96,7 +106,7 @@ To run it on a computer: `python3 -m http.server --directory web 8000`, then ope
 `web/` is a self-contained web app with a manifest and icons, so it can be wrapped as a native iOS
 app with [Capacitor](https://capacitorjs.com/docs/ios) (`webDir: "web"`) once an Apple developer
 license is available. A native app can call match13 directly, with the key kept in the iOS keychain,
-which would remove the 15-minute delay on xP.
+which would remove the need for the Worker.
 
 ## Style
 

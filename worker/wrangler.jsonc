@@ -1,0 +1,10 @@
+// Tells Cloudflare how to run the Worker. See docs/live-xp-setup.md for the set-up steps.
+{
+  "name": "vision-match13",
+  "main": "match13-proxy.js",
+  "compatibility_date": "2026-12-01",
+  // Gives the Worker its own address: https://vision-match13.<your account>.workers.dev
+  "workers_dev": true,
+  // Keeps settings added in the Cloudflare dashboard when a new version is published.
+  "keep_vars": true
+}

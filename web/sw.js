@@ -1,6 +1,6 @@
 // Keeps the app itself available when the venue network drops. Data from the scoring
 // sites is never cached here; the app saves the last good copy of that itself.
-const CACHE = 'shell-v5';
+const CACHE = 'shell-v6';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/api.js', 'js/util.js', 'js/demo.js', 'js/config.js', 'js/scout.js', 'js/select.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png',
   'fonts/carlito-latin-400-normal.woff2', 'fonts/carlito-latin-700-normal.woff2',

@@ -4,10 +4,13 @@
 //   FIRST Events API   schedule, results, rankings, alliances, team list (needs a username + token)
 //   Statbotics         EPA ratings and match predictions; also a stand-in for schedule and results
 //                      when no FIRST credentials are saved
-//   match13            xP ratings, predictions and projected ranks, read from a snapshot file that
-//                      the repository's scheduled job writes to data/m13/<event key>.json
+//   match13            xP ratings, predictions and projected ranks. Read live through the
+//                      Cloudflare Worker in worker/ when its address is built in; otherwise, or
+//                      when the Worker cannot be reached, from the file the repository's scheduled
+//                      job writes to data/m13/<event key>.json
 
-import { mean, pick, parseTime, teamNum, phi } from './util.js';
+import { mean, pick, parseTime, teamNum, phi, hhmm, shortDate } from './util.js';
+import * as config from './config.js';
 
 const FIRST_BASE = 'https://frc-api.firstinspires.org/v3.0';
 const SB_BASE = 'https://api.statbotics.io/v3';
@@ -35,6 +38,18 @@ const firstHeaders = (cred) => ({
 const firstGet = (cred, season, path) => getJson(`${FIRST_BASE}/${season}/${path}`, firstHeaders(cred));
 const sbGet = (path) => getJson(`${SB_BASE}/${path}`);
 
+// match13 data: the live Worker first, then the scheduled job's file. `name` is "index" or an
+// event key. The answer says which one it came from so the screen can show it.
+const M13_LIVE = String(config.BUILT_IN_MATCH13_URL || '').trim().replace(/\/+$/, '');
+async function m13Get(name) {
+  if (M13_LIVE) {
+    try {
+      return { ...(await getJson(`${M13_LIVE}/${name}.json`, {}, 8000)), live: true };
+    } catch { /* fall through to the saved file */ }
+  }
+  return { ...(await getJson(`./data/m13/${name}.json`)), live: false };
+}
+
 export const hasCred = (cred) => Boolean(cred && cred.user && cred.token);
 
 // The Blue Alliance style key that Statbotics and match13 use, e.g. 2026nhalt.
@@ -61,7 +76,7 @@ export async function listEvents(season, team, cred) {
     rows = await sbGet(`team_events?team=${team}&year=${season}&limit=100`);
   } catch {
     // Statbotics is down: use the list of events the match13 job saved. It has keys only.
-    const idx = await getJson('./data/m13/index.json');
+    const idx = await m13Get('index');
     return (idx.events || []).filter((k) => String(k).startsWith(String(season))).map((k) => ({
       code: String(k).replace(/^\d{4}/, '').toUpperCase(), key: k, name: String(k).replace(/^\d{4}/, '').toUpperCase(),
       start: null, end: null, place: '', source: 'match13',
@@ -266,7 +281,7 @@ async function loadStatbotics(key, season, teamNumbers) {
 
 // ---------------------------------------------------------------- match13 snapshot
 async function loadMatch13(key) {
-  const d = await getJson(`./data/m13/${key}.json`);
+  const d = await m13Get(key);
   const teams = (pick(d.teams, 'teams') || d.teams || []).map((t) => ({
     n: t.teamNumber,
     xp: t.xpEnd ?? t.xpStart ?? t.xp ?? null,
@@ -302,7 +317,7 @@ async function loadMatch13(key) {
   for (const t of ((d.sim && d.sim.teams) || [])) sim[t.teamNumber] = { rank: t.meanRank, rps: t.meanRps };
   const order = { qm: 0, po: 1 };
   matches.sort((x, y) => order[x.level] - order[y.level] || x.n - y.n);
-  return { teams, preds, sim, matches, fetchedAt: parseTime(d.fetchedAt) };
+  return { teams, preds, sim, matches, fetchedAt: parseTime(d.fetchedAt), live: d.live };
 }
 
 // ---------------------------------------------------------------- everything for one event
@@ -372,7 +387,10 @@ export async function loadEvent({ season, code, cred }) {
   }
 
   if (m13) {
-    sources.xp = 'match13';
+    // Live answers are at most a minute old. A saved file can be hours old, so show its time.
+    const old = m13.fetchedAt && Date.now() - m13.fetchedAt > 12 * 3600e3;
+    sources.xp = m13.live ? 'match13 live' : !m13.fetchedAt ? 'match13'
+      : `match13 ${old ? `from ${shortDate(m13.fetchedAt)}` : `as of ${hhmm(m13.fetchedAt)}`}`;
     const known = Object.keys(teams).length > 0; // only add teams when no other source listed them
     for (const t of m13.teams) {
       if (!teams[t.n] && known) continue;

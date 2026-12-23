@@ -35,19 +35,27 @@ jobs:
       # They come from the repository secrets and are never stored in the repository itself.
       # Anyone who opens the published page can read them in its source; they only unlock
       # public match data and can be replaced by changing the secrets.
-      - name: Build in the FIRST sign-in details
+      - name: Build in the FIRST sign-in details and the live xP address
         env:
           FIRST_API_USERNAME: ${{ secrets.FIRST_API_USERNAME }}
           FIRST_API_KEY: ${{ secrets.FIRST_API_KEY }}
+          # Optional: the address of the Cloudflare Worker for live xP (docs/live-xp-setup.md).
+          MATCH13_PROXY_URL: ${{ secrets.MATCH13_PROXY_URL || vars.MATCH13_PROXY_URL }}
         run: |
           node -e '
             const read = (name) => (process.env[name] ?? "").trim();
             const user = read("FIRST_API_USERNAME");
             const key = read("FIRST_API_KEY");
+            let live = read("MATCH13_PROXY_URL");
+            if (live && !/^https:\/\/[a-z0-9.-]+(\/[\w\/.-]*)?$/i.test(live)) {
+              console.log("::warning::MATCH13_PROXY_URL does not look like an https address. Ignoring it; xP will come from the saved files.");
+              live = "";
+            }
             if (!user || !key) console.log("::warning::FIRST_API_USERNAME or FIRST_API_KEY is not set. The dashboard will ask for them in Settings.");
             require("fs").writeFileSync("web/js/config.js", [
               `export const BUILT_IN_FIRST_USERNAME = ${JSON.stringify(user)};`,
               `export const BUILT_IN_FIRST_KEY = ${JSON.stringify(key)};`,
+              `export const BUILT_IN_MATCH13_URL = ${JSON.stringify(live)};`,
               "",
             ].join("\n"));
           '

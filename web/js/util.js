@@ -35,7 +35,7 @@ export const relTime = (ms, now = Date.now()) => {
 export const num = (v, digits = 1) => (v == null || Number.isNaN(v) ? '–' : Number(v).toFixed(digits));
 export const pct = (v) => (v == null || Number.isNaN(v) ? '–' : `${Math.round(v * 100)}%`);
 
-// A value that may be a number or a {mean: number} object (Statbotics uses both).
+// A value that may be a number or a {mean: number} object (Statbotics has used both).
 export const mean = (v) => {
   if (v == null) return null;
   if (typeof v === 'number') return v;

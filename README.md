@@ -23,7 +23,7 @@ when the venue network drops, and the header says how old the data is.
 | Data | Source | Needs |
 |---|---|---|
 | Schedule, results, rankings, alliances, team list | [FIRST Events API](https://frc-events.firstinspires.org/services/API) | A free username and token, saved as repository secrets |
-| EPA and match predictions | [Statbotics API](https://www.statbotics.io/docs/rest) | Nothing |
+| EPA and match predictions | [chondl's Statbotics mirror](https://statbotics.popcornpenguins.com/docs/api) (the original statbotics.io has been failing since mid 2026) | Nothing |
 | xP, match predictions, projected rank | [match13 API](https://www.match13.com/docs/api/openapi.json) | A match13 key saved as a repository secret |
 
 Without the FIRST secrets the dashboard falls back to Statbotics for schedule and results, and the

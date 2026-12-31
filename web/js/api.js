@@ -3,7 +3,8 @@
 //
 //   FIRST Events API   schedule, results, rankings, alliances, team list (needs a username + token)
 //   Statbotics         EPA ratings and match predictions; also a stand-in for schedule and results
-//                      when no FIRST credentials are saved
+//                      when no FIRST credentials are saved. Read from chondl's mirror, since the
+//                      original site (api.statbotics.io) has been failing since mid 2026.
 //   match13            xP ratings, predictions and projected ranks. Read live through the
 //                      Cloudflare Worker in worker/ when its address is built in; otherwise, or
 //                      when the Worker cannot be reached, from the file the repository's scheduled
@@ -13,7 +14,10 @@ import { mean, pick, parseTime, teamNum, phi, hhmm, shortDate } from './util.js'
 import * as config from './config.js';
 
 const FIRST_BASE = 'https://frc-api.firstinspires.org/v3.0';
-const SB_BASE = 'https://api.statbotics.io/v3';
+// chondl's Statbotics mirror: same routes as the original, no key. Its guide
+// (https://statbotics.popcornpenguins.com/docs/api) allows 4 requests in progress per client and
+// asks apps to fetch a whole event at once, which loadStatbotics does.
+const SB_BASE = 'https://api-statbotics.popcornpenguins.com/v3';
 
 async function getJson(url, headers = {}, timeoutMs = 15000) {
   const ctl = new AbortController();
@@ -256,7 +260,9 @@ async function loadStatbotics(key, season, teamNumbers) {
   ]);
   let teams = (teamRows || []).map(sbTeam);
   let seasonOnly = false;
-  // Statbotics does not rate offseason events. Fall back to each team's season rating.
+  // No ratings for this event (the mirror rates offseason events from 2025 on, older ones are
+  // unrated). Fall back to each team's season rating, 3 requests at a time to stay under the
+  // mirror's limit of 4 in progress.
   if (!teams.length && teamNumbers.length) {
     seasonOnly = true;
     const queue = [...teamNumbers];
@@ -271,7 +277,7 @@ async function loadStatbotics(key, season, teamNumbers) {
         } catch { /* unrated team */ }
       }
     };
-    await Promise.all(Array.from({ length: 6 }, worker));
+    await Promise.all(Array.from({ length: 3 }, worker));
     teams = found;
   }
   const order = { qm: 0, po: 1 };
